@@ -1,0 +1,446 @@
+@import "tailwindcss";
+
+/* Modo oscuro por clase (next-themes) en lugar de prefers-color-scheme. */
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* ===================== Tokens de tema — claro ===================== */
+:root {
+  --background: #f8fafc;
+  --foreground: #0f172a;
+
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+
+  --muted: #f1f5f9;
+  --muted-foreground: #475569;
+
+  --border: #e2e8f0;
+  --input: #e2e8f0;
+  --ring: #0273d9;
+
+  /*
+   * Azul de marca. Con texto blanco de 14 px da 4.71:1, por encima del 4.5 que
+   * pide WCAG AA para texto normal (los botones son `text-sm`). Mismo valor en
+   * claro y en oscuro: en oscuro da 4.00:1 contra el fondo, así que el botón se
+   * ve.
+   */
+  --primary: #0273d9;
+  --primary-foreground: #ffffff;
+
+  /*
+   * `--accent` es la superficie de hover de la convención shadcn, no un color
+   * de acción. Hoy no lo usa nadie: nuestros componentes hacen `hover:bg-muted`.
+   * Queda como tinte del azul de marca para no dejar un indigo huérfano si
+   * algún día se empieza a usar.
+   */
+  --accent: #ebf4fc;
+  --accent-foreground: #014a86;
+
+  /* Barra lateral (oscura en ambos modos para un look corporativo). */
+  --sidebar: #092139;
+  --sidebar-foreground: #94a3b8;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #ffffff;
+
+  --radius: 0.75rem;
+
+  /*
+    Colores de fase del Gantt.
+
+    Paleta propia y no los tonos semánticos: reutilizarlos daba tres azules
+    seguidos —`info`, `progress` y `review`— y dejaba una fase en rojo, que se
+    lee como problema cuando sólo quiere decir "quinta fase". Ocho matices
+    repartidos por la rueda, apagados a propósito: tienen que separar bloques
+    sin pelearle atención a una barra bloqueada.
+  */
+  --phase-0: #2f7d78;
+  --phase-1: #5566c4;
+  --phase-2: #b07d2b;
+  --phase-3: #3f7f4a;
+  --phase-4: #8a5a9e;
+  --phase-5: #52708f;
+  --phase-6: #b06a4e;
+  --phase-7: #6e7a33;
+  /* Estados de la miniatura de Flow: un nodo de pocos píxeles necesita tonos
+     llenos, no los de fondo de badge. El amarillo va más oscuro que el puro
+     para que se lea sobre blanco. */
+  --flow-done: #16a34a;
+  --flow-working: #0273d9;
+  --flow-late: #d4a106;
+  --flow-blocked: #dc2626;
+  --flow-pending: #cbd5e1;
+
+  /* Tonos (badges / semáforos) */
+  --tone-neutral-bg: #f1f5f9;
+  --tone-neutral-fg: #475569;
+  --tone-neutral-bd: #e2e8f0;
+
+  /*
+    La rampa de estado se lee como una progresión: gris (sin empezar) → celeste
+    (planificado) → azul de marca, sólido (en progreso) → cian (en revisión) →
+    verde (completada). Fuera de la rampa: rojo (bloqueada) y tachado
+    (cancelada).
+
+    `progress` es el único sólido, y es a propósito: "en progreso" es el estado
+    que se busca con la vista en una lista, y con el azul de marca es el único
+    que salta. Antes era un índigo claro que había quedado de la paleta vieja,
+    o sea que el estado más importante se pintaba con un color que ya no era de
+    nadie.
+
+    Cada par fg/bg pasa WCAG AA (el más bajo es `progress`, 4.71:1) y los 36
+    pares de fondos están a ΔE > 10 entre sí, salvo neutral/cancelled, que se
+    distinguen por el tachado y no por el color —lo que además funciona para
+    daltonismo—.
+  */
+  --tone-info-bg: #bae6fd;
+  --tone-info-fg: #075985;
+  --tone-info-bd: #7dd3fc;
+
+  --tone-progress-bg: #0273d9;
+  --tone-progress-fg: #ffffff;
+  --tone-progress-bd: #0273d9;
+
+  --tone-review-bg: #a5f3fc;
+  --tone-review-fg: #155e75;
+  --tone-review-bd: #67e8f9;
+
+  /* Cancelado: sin relleno. No es un estado más, es trabajo que no va a pasar. */
+  --tone-cancelled-bg: transparent;
+  --tone-cancelled-fg: #556376;
+  --tone-cancelled-bd: #cbd5e1;
+
+  --tone-success-bg: #dcfce7;
+  --tone-success-fg: #166534;
+  --tone-success-bd: #bbf7d0;
+
+  --tone-warning-bg: #fef9c3;
+  --tone-warning-fg: #854d0e;
+  --tone-warning-bd: #fde68a;
+
+  --tone-danger-bg: #fee2e2;
+  --tone-danger-fg: #991b1b;
+  --tone-danger-bd: #fecaca;
+
+  --tone-critical-bg: #f3e8ff;
+  --tone-critical-fg: #6b21a8;
+  --tone-critical-bd: #e9d5ff;
+
+  /* Semáforos sólidos */
+  --sem-green: #16a34a;
+  --sem-yellow: #eab308;
+  --sem-red: #dc2626;
+}
+
+/* ===================== Tokens de tema — oscuro ===================== */
+.dark {
+  --background: #0b1120;
+  --foreground: #e2e8f0;
+
+  --card: #0f172a;
+  --card-foreground: #e2e8f0;
+
+  --muted: #1e293b;
+  --muted-foreground: #94a3b8;
+
+  --border: #1e293b;
+  --input: #1e293b;
+  --ring: #0273d9;
+
+  --primary: #0273d9;
+  --primary-foreground: #ffffff;
+
+  --accent: #0a213e;
+  --accent-foreground: #9ecffa;
+
+  --sidebar: #061829;
+  --sidebar-foreground: #94a3b8;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #ffffff;
+
+  /* Mismos matices, levantados para contrastar contra el fondo oscuro. */
+  --phase-0: #5eb5ae;
+  --phase-1: #8d99e8;
+  --phase-2: #d9a85c;
+  --phase-3: #74b482;
+  --phase-4: #bb90cc;
+  --phase-5: #8aa6c2;
+  --phase-6: #d99a7e;
+  --phase-7: #a3b063;
+  --flow-done: #4ade80;
+  --flow-working: #3b9cf0;
+  --flow-late: #facc15;
+  --flow-blocked: #f87171;
+  --flow-pending: #475569;
+
+  --tone-neutral-bg: #1e293b;
+  --tone-neutral-fg: #cbd5e1;
+  --tone-neutral-bd: #334155;
+
+  /*
+    En oscuro los fondos son todos casi negros, así que el color lo carga el
+    texto: los 36 pares de textos están a ΔE > 10. Por eso acá se verifica esa
+    dimensión y no la de los fondos, que es la que manda en claro.
+  */
+  --tone-info-bg: #082f49;
+  --tone-info-fg: #7dd3fc;
+  --tone-info-bd: #0c4a6e;
+
+  --tone-progress-bg: #0273d9;
+  --tone-progress-fg: #ffffff;
+  --tone-progress-bd: #0273d9;
+
+  --tone-review-bg: #083344;
+  --tone-review-fg: #67e8f9;
+  --tone-review-bd: #155e75;
+
+  --tone-cancelled-bg: transparent;
+  --tone-cancelled-fg: #94a3b8;
+  --tone-cancelled-bd: #334155;
+
+  --tone-success-bg: #052e16;
+  --tone-success-fg: #86efac;
+  --tone-success-bd: #14532d;
+
+  --tone-warning-bg: #3f2d02;
+  --tone-warning-fg: #fde68a;
+  --tone-warning-bd: #713f12;
+
+  --tone-danger-bg: #450a0a;
+  --tone-danger-fg: #fca5a5;
+  --tone-danger-bd: #7f1d1d;
+
+  --tone-critical-bg: #3b0764;
+  --tone-critical-fg: #e9d5ff;
+  --tone-critical-bd: #6b21a8;
+
+  --sem-green: #22c55e;
+  --sem-yellow: #eab308;
+  --sem-red: #ef4444;
+}
+
+/* ===================== Mapeo a utilidades de Tailwind ===================== */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 0.25rem);
+  --radius-sm: calc(var(--radius) - 0.375rem);
+
+  --font-sans: var(--font-geist-sans);
+  --font-mono: var(--font-geist-mono);
+
+  /*
+    Escalón por debajo de `text-xs`, para el texto de apoyo más chico: contadores,
+    aclaraciones al pie de un rótulo, leyendas del Gantt.
+    Existe porque había veinte `text-[10px]` y `text-[11px]` sueltos, o sea que
+    la escala se terminaba antes de donde el producto la necesitaba y cada
+    componente elegía su propio píxel. Uno solo, nombrado, y se acabó la
+    discusión.
+  */
+  --text-2xs: 0.6875rem; /* 11px */
+  --text-2xs--line-height: 1rem;
+}
+
+/* ===================== Base ===================== */
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+}
+
+/* ===================== Componentes ===================== */
+@layer components {
+  .tone-neutral {
+    background-color: var(--tone-neutral-bg);
+    color: var(--tone-neutral-fg);
+    border-color: var(--tone-neutral-bd);
+  }
+  .tone-info {
+    background-color: var(--tone-info-bg);
+    color: var(--tone-info-fg);
+    border-color: var(--tone-info-bd);
+  }
+  .tone-progress {
+    background-color: var(--tone-progress-bg);
+    color: var(--tone-progress-fg);
+    border-color: var(--tone-progress-bd);
+  }
+  .tone-success {
+    background-color: var(--tone-success-bg);
+    color: var(--tone-success-fg);
+    border-color: var(--tone-success-bd);
+  }
+  .tone-warning {
+    background-color: var(--tone-warning-bg);
+    color: var(--tone-warning-fg);
+    border-color: var(--tone-warning-bd);
+  }
+  .tone-danger {
+    background-color: var(--tone-danger-bg);
+    color: var(--tone-danger-fg);
+    border-color: var(--tone-danger-bd);
+  }
+  .tone-critical {
+    background-color: var(--tone-critical-bg);
+    color: var(--tone-critical-fg);
+    border-color: var(--tone-critical-bd);
+  }
+  .tone-review {
+    background-color: var(--tone-review-bg);
+    color: var(--tone-review-fg);
+    border-color: var(--tone-review-bd);
+  }
+  /*
+    El tachado y el borde punteado son la señal, no el color: cancelado y sin
+    empezar comparten familia cromática y antes eran indistinguibles, siendo
+    que lo cancelado no cuenta ni para el avance ni para las horas. Una señal
+    no cromática además se lee igual con cualquier tipo de daltonismo.
+  */
+  .tone-cancelled {
+    background-color: var(--tone-cancelled-bg);
+    color: var(--tone-cancelled-fg);
+    border-color: var(--tone-cancelled-bd);
+    border-style: dashed;
+    text-decoration: line-through;
+  }
+
+  /*
+    Barras del Gantt. Existen para que el diagrama use el mismo vocabulario de
+    color que las insignias: antes tenía una paleta propia con clases crudas de
+    Tailwind (`bg-indigo-500`, `bg-sky-500`…) y un tipo `Tone` local que tapaba
+    al global, así que una tarea en progreso salía índigo en el Gantt y azul en
+    la lista. La pista es el mismo color al 20%, calculado y no elegido a mano.
+  */
+  .bar-neutral { background-color: var(--tone-neutral-fg); }
+  .bar-info { background-color: var(--tone-info-fg); }
+  .bar-progress { background-color: var(--tone-progress-bg); }
+  .bar-review { background-color: var(--tone-review-fg); }
+  .bar-success { background-color: var(--tone-success-fg); }
+  .bar-warning { background-color: var(--tone-warning-fg); }
+  .bar-danger { background-color: var(--tone-danger-fg); }
+  .bar-cancelled { background-color: var(--tone-cancelled-fg); }
+
+  .bar-track-neutral { background-color: color-mix(in srgb, var(--tone-neutral-fg) 20%, transparent); }
+  .bar-track-info { background-color: color-mix(in srgb, var(--tone-info-fg) 20%, transparent); }
+  .bar-track-progress { background-color: color-mix(in srgb, var(--tone-progress-bg) 20%, transparent); }
+  .bar-track-review { background-color: color-mix(in srgb, var(--tone-review-fg) 20%, transparent); }
+  .bar-track-success { background-color: color-mix(in srgb, var(--tone-success-fg) 20%, transparent); }
+  .bar-track-warning { background-color: color-mix(in srgb, var(--tone-warning-fg) 20%, transparent); }
+  .bar-track-danger { background-color: color-mix(in srgb, var(--tone-danger-fg) 25%, transparent); }
+  .bar-track-cancelled { background-color: color-mix(in srgb, var(--tone-cancelled-fg) 20%, transparent); }
+
+  /*
+    Color por fase.
+
+    El color de una barra codifica el **estado**, y eso no se toca: rojo es
+    bloqueado y ámbar es riesgo, y en un proceso de ocho meses es lo primero que
+    hay que ver. Pero mientras todo está por empezar el estado no dice nada
+    —las 47 etapas salen grises— y ahí el color queda libre para agrupar.
+
+    Entonces: la fase tiñe, el estado manda. Una tarea sin arrancar toma el
+    color de su fase; en cuanto pasa a cualquier otro estado, gana el semántico.
+
+    Van la pista **y** el relleno. La barra de una tarea al 0% de avance es
+    pista pura —el relleno tiene ancho cero—, así que teñir sólo el relleno no
+    se ve: es justamente el caso de un proyecto recién instanciado, que es
+    cuando el color de fase más sirve.
+  */
+  .bar-phase-0 { background-color: var(--phase-0); }
+  .bar-phase-1 { background-color: var(--phase-1); }
+  .bar-phase-2 { background-color: var(--phase-2); }
+  .bar-phase-3 { background-color: var(--phase-3); }
+  .bar-phase-4 { background-color: var(--phase-4); }
+  .bar-phase-5 { background-color: var(--phase-5); }
+  .bar-phase-6 { background-color: var(--phase-6); }
+  .bar-phase-7 { background-color: var(--phase-7); }
+
+  .bar-track-phase-0 { background-color: color-mix(in srgb, var(--phase-0) 32%, transparent); }
+  .bar-track-phase-1 { background-color: color-mix(in srgb, var(--phase-1) 32%, transparent); }
+  .bar-track-phase-2 { background-color: color-mix(in srgb, var(--phase-2) 32%, transparent); }
+  .bar-track-phase-3 { background-color: color-mix(in srgb, var(--phase-3) 32%, transparent); }
+  .bar-track-phase-4 { background-color: color-mix(in srgb, var(--phase-4) 32%, transparent); }
+  .bar-track-phase-5 { background-color: color-mix(in srgb, var(--phase-5) 32%, transparent); }
+  .bar-track-phase-6 { background-color: color-mix(in srgb, var(--phase-6) 32%, transparent); }
+  .bar-track-phase-7 { background-color: color-mix(in srgb, var(--phase-7) 32%, transparent); }
+}
+
+/* Scrollbar sutil */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--muted-foreground) transparent;
+}
+
+/* ===================== Diálogos ===================== */
+/*
+  El proyecto no tiene `tailwindcss-animate`, así que las clases `animate-in` /
+  `animate-out` que el diálogo venía arrastrando no existían y no animaban
+  nada: los modales aparecían de golpe. Se declara acá lo que aquellas clases
+  prometían, que son doce renglones y evitan sumar una dependencia.
+
+  La entrada es corta y sutil a propósito: un modal que tarda es un modal que
+  molesta a la segunda vez que se abre.
+*/
+@keyframes dialog-overlay-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes dialog-content-in {
+  from { opacity: 0; transform: translate(-50%, -50%) scale(0.97); }
+  to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+}
+
+.dialog-overlay[data-state="open"] {
+  animation: dialog-overlay-in 150ms ease-out;
+}
+.dialog-content[data-state="open"] {
+  animation: dialog-content-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dialog-overlay[data-state="open"],
+  .dialog-content[data-state="open"] {
+    animation: none;
+  }
+}
+
+/* ===================== Avisos ===================== */
+/*
+  Entra desde el borde, corto: el aviso confirma algo que la persona acaba de
+  hacer y no tiene que competir por la atención con lo que está mirando.
+*/
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.toast-in {
+  animation: toast-in 160ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast-in {
+    animation: none;
+  }
+}

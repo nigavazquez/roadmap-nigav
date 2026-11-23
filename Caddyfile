@@ -1,0 +1,8 @@
+{
+	email ana@example.com
+}
+
+roadmap.example.com {
+	encode gzip
+	reverse_proxy app:3000
+}

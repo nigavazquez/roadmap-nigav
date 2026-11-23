@@ -1,0 +1,79 @@
+name: ci
+
+# Lo que tiene que pasar antes de mergear.
+#
+# Hasta ahora el único workflow era el de deploy, que corre *después* de que el
+# commit está en main: la suite existía y no defendía nada. Acá corre todo lo
+# que se puede correr sin secretos, así que un pull request de afuera también
+# lo ejecuta.
+#
+# Las de integración necesitan Postgres de verdad —el borrado lógico y el
+# alcance por tribu se prueban contra la base, no contra un doble— así que
+# levantan un contenedor y aplican las migraciones.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17-bookworm
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: roadmap_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    env:
+      # Base descartable del runner: no hay secretos acá y no puede haberlos,
+      # porque este workflow lo dispara cualquier pull request.
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/roadmap_test?sslmode=disable
+      DATABASE_URL_UNPOOLED: postgresql://postgres:postgres@localhost:5432/roadmap_test?sslmode=disable
+      DIRECT_URL: postgresql://postgres:postgres@localhost:5432/roadmap_test?sslmode=disable
+      AUTH_SECRET: ci-solo-para-firmar-en-el-runner
+      ALLOWED_EMAIL_DOMAIN: example.com
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Tipos
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Migraciones
+        run: npx prisma migrate deploy
+
+      # Tres pruebas de integración leen datos del seed —el roadmap Q3 y una
+      # persona cualquiera— en vez de crearse los suyos. Sembrar es más honesto
+      # que reescribirlas: el seed es parte del arranque de cualquier entorno y
+      # es re-ejecutable (todo por `upsert`).
+      - name: Datos iniciales
+        run: npm run db:seed
+
+      - name: Pruebas
+        run: npm test

@@ -1,0 +1,4 @@
+ssh_public_key   = "ssh-ed25519 AAAA... tu-clave"
+ssh_ingress_cidr = "1.2.3.4/32"
+# dns_cutover     = false   # poner en true recién en el cutover (Task 13)
+github_repo      = "OWNER/roadmap-it"

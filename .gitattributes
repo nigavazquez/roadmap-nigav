@@ -1,0 +1,3 @@
+# Mantener LF en las migraciones para que el checksum de Prisma sea estable
+# entre este equipo (Windows) y el build de Vercel (Linux).
+prisma/migrations/**/*.sql text eol=lf

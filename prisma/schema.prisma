@@ -1,0 +1,1780 @@
+// Roadmap IT — Prisma schema
+// Base de datos: PostgreSQL (Supabase). Ver .env.example para DATABASE_URL / DIRECT_URL.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+// Prisma 7: la URL de conexión se define en prisma.config.ts (migraciones)
+// y en el adapter del PrismaClient (runtime). Ver src/lib/prisma.ts.
+datasource db {
+  provider = "postgresql"
+}
+
+// ===========================================================
+// ENUMS
+// ===========================================================
+
+/// El **único** eje de permiso. Lo que puede una persona sale de acá y de su
+/// alcance —la tribu de su squad—, y de nada más.
+///
+/// Antes eran cuatro ejes: este rol, un rol por proyecto, figurar en
+/// `Squad.leadId`, y que el recurso fuera propio. Los dos del medio no se
+/// sostuvieron. El rol por proyecto sólo se podía asignar al invitar a alguien
+/// y no había forma de corregirlo después, así que casi todo el padrón quedó
+/// con el que le tocó el primer día; un control que no se puede administrar no
+/// controla. Y `leadId` decía lo mismo que dice un rol —esta persona conduce—
+/// pero en otro lugar y con otra forma.
+enum GlobalRole {
+  ADMIN // Administrador global: todo, sin techo
+  /// Conduce el trabajo de su tribu: roadmaps, proyectos, fases, tareas,
+  /// capacidad y priorización de pedidos. El límite no es un campo sino el
+  /// alcance: afuera de su tribu recibe la misma respuesta que al leer.
+  TECHNICAL_LEAD
+  /// Trabaja sobre las tareas de su tribu. No crea roadmaps ni proyectos.
+  DEVELOPER
+  /// Consulta: mira y no toca. Su única escritura es pedir en el embudo de
+  /// demanda, porque un pedido es una solicitud y no una modificación del plan.
+  STAKEHOLDER
+}
+
+enum Quarter {
+  Q1
+  Q2
+  Q3
+  Q4
+}
+
+enum RoadmapStatus {
+  DRAFT // Borrador
+  PLANNED // Planificado
+  IN_PROGRESS // En ejecución
+  AT_RISK // En riesgo
+  COMPLETED // Completado
+  CANCELLED // Cancelado
+}
+
+enum ProjectStatus {
+  NOT_STARTED // No iniciado
+  PLANNED // Planificado
+  IN_PROGRESS // En progreso
+  IN_REVIEW // En revisión
+  BLOCKED // Bloqueado
+  AT_RISK // En riesgo
+  COMPLETED // Completado
+  CANCELLED // Cancelado
+}
+
+enum TaskStatus {
+  NOT_STARTED // No iniciado
+  PLANNED // Planificado
+  IN_PROGRESS // En progreso
+  IN_REVIEW // En revisión
+  BLOCKED // Bloqueado
+  COMPLETED // Completado
+  CANCELLED // Cancelado
+}
+
+enum Priority {
+  CRITICAL // Crítica
+  HIGH // Alta
+  MEDIUM // Media
+  LOW // Baja
+}
+
+enum RiskFactor {
+  LOW
+  MEDIUM
+  HIGH
+  VERY_HIGH
+}
+
+enum RiskLevel {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum RiskStatus {
+  OPEN
+  MITIGATING
+  ACCEPTED
+  CLOSED
+}
+
+enum BlockerStatus {
+  OPEN
+  IN_PROGRESS
+  RESOLVED
+}
+
+enum MilestoneStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  DELAYED
+}
+
+enum Semaphore {
+  GREEN // Dentro del objetivo
+  YELLOW // Riesgo de incumplimiento
+  RED // Objetivo incumplido
+}
+
+enum DependencyType {
+  FINISH_TO_START
+  START_TO_START
+  FINISH_TO_FINISH
+  START_TO_FINISH
+}
+
+/// De dónde salió un comentario. Separa la conversación entre personas del
+/// rastro que deja un asistente, que se muestran en solapas distintas y se rigen
+/// por reglas distintas: la bitácora del agente es de sólo agregado y no avisa.
+///
+/// Es un enum y no un booleano `isAgent` porque admite un tercer origen —una
+/// integración, un webhook— sin tener que migrar el significado del booleano.
+enum CommentKind {
+  HUMAN
+  AGENT
+}
+
+enum NotificationType {
+  TASK_ASSIGNED
+  STATUS_CHANGED
+  NEW_COMMENT
+  TASK_DUE_SOON
+  TASK_OVERDUE
+  BLOCKER_CREATED
+  RISK_CRITICAL
+  OWNER_CHANGED
+  MILESTONE_UPCOMING
+}
+
+enum ActivityAction {
+  CREATE
+  UPDATE
+  DELETE
+  RESTORE
+  STATUS_CHANGE
+  DATE_CHANGE
+  OWNER_CHANGE
+  COMMENT
+}
+
+// ===========================================================
+// AUTH.JS (Auth.js v5 + PrismaAdapter)
+// ===========================================================
+
+model User {
+  id            String     @id @default(cuid())
+  name          String?
+  /**
+   * IDENTIDAD, pero **deliberadamente no parcial**: el correo queda reservado
+   * aunque la persona esté dada de baja.
+   * Liberarlo permitiría que un alta nueva con el mismo correo conviva con la
+   * anterior, y entonces el historial de quién hizo qué quedaría partido en dos
+   * personas que son la misma. Además Auth.js resuelve la sesión por correo:
+   * con dos filas vigentes deja de haber una respuesta. Volver a dar de alta a
+   * alguien que se fue es restaurarlo, no crearlo de nuevo, y para eso está el
+   * camino de restauración.
+   */
+  email         String     @unique // se valida el dominio @example.com al iniciar sesión
+  emailVerified DateTime?
+  image         String?
+  role          GlobalRole @default(DEVELOPER)
+  isActive      Boolean    @default(true)
+
+  /// Persona representable y asignable que todavía no tiene cuenta: la crea un
+  /// importador desde un sistema externo. No puede iniciar sesión hasta que
+  /// entra con Google, momento en el que Auth.js la vincula por email
+  /// (`allowDangerousEmailAccountLinking`) y hereda sus asignaciones.
+  isPlaceholder Boolean @default(false)
+
+  accounts Account[]
+  sessions Session[]
+
+  memberships     ProjectMember[]
+  ownedRoadmaps   Roadmap[]        @relation("RoadmapOwner")
+  ledProjects     Project[]        @relation("ProjectOwner")
+  taskAssignments TaskAssignee[]
+  comments        Comment[]
+  activities      ActivityLog[]
+  notifications   Notification[]   @relation("NotifRecipient")
+  capacities      SprintCapacity[]
+
+  /**
+   * Squad al que pertenece, y la **única** declaración de pertenencia de una
+   * persona. De acá sale todo: con quién trabaja —la capacidad y los selectores
+   * de responsable— y **qué ve**, porque su tribu se deriva de `Squad.tribes`.
+   * Antes había además un `tribe` propio. Eran dos campos para un dato, con la
+   * posibilidad de contradecirse, y la derivación sólo funciona en este sentido:
+   * `Platforms` contiene tres squads, así que la tribu sola no dice cuál.
+   * `null` significa **no ver trabajo**, no "ver todo": la vista global es del
+   * rol ADMIN. Un permiso que se otorga por dejar un campo vacío está al revés.
+   */
+  squadId String?
+  squad   Squad?  @relation("SquadMembers", fields: [squadId], references: [id])
+
+  mcpCredentials McpCredential[]
+  googleChat     GoogleChatConnection?
+  gmail          GmailConnection?
+  chatSpaces     ChatSpaceSelection[]
+
+  publishedTemplateVersions ProcessTemplateVersion[] @relation("TemplateVersionPublisher")
+
+  // Embudo de demanda
+  requestedItems      WishlistItem[]        @relation("WishlistRequestedBy")
+  ownedItems          WishlistItem[]        @relation("WishlistOwner")
+  closedRounds        WishlistRound[]       @relation("RoundClosedBy")
+  roundReopens        WishlistRoundReopen[] @relation("RoundReopenedBy")
+  facilitatedSessions EstimationSession[]   @relation("SessionFacilitator")
+  estimationVotes     EstimationVote[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([email])
+  @@index([role])
+}
+
+model Account {
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@id([identifier, token])
+}
+
+// ===========================================================
+// DOMINIO
+// ===========================================================
+
+model Roadmap {
+  id              String        @id @default(cuid())
+  name            String
+  year            Int
+  /**
+   * Trimestre en que **arranca** el período. Con `periodType` semestral es Q1
+   * (primer semestre) o Q3 (segundo); con anual, Q1. Se conserva como ancla en
+   * vez de agregar un segundo campo de fecha: el período queda determinado por
+   * datos que ya existen.
+   */
+  quarter         Quarter
+  /// Granularidad del período que cubre el roadmap.
+  periodType      PeriodType    @default(QUARTER)
+  startDate       DateTime?
+  endDate         DateTime?
+  objective       String?
+  ownerId         String?
+  owner           User?         @relation("RoadmapOwner", fields: [ownerId], references: [id])
+  status          RoadmapStatus @default(DRAFT)
+  /**
+   * Rango del período, **derivado** de año + trimestre + granularidad. Se
+   * guardan para poder consultarlos y ordenarlos en la base, pero nadie los
+   * escribe: que las fechas contradigan al trimestre —un "Q3" que arrancaba en
+   * junio— fue un bug real que sólo se evita calculándolas.
+   */
+  /// Avance declarado a mano. `null` = no hay override y manda `derivedProgress`.
+  progress        Int?
+  /// Avance calculado como promedio de los proyectos. Lo mantiene el dominio.
+  derivedProgress Int           @default(0)
+  budgetPlanned   Decimal?      @db.Decimal(14, 2)
+  budgetActual    Decimal?      @db.Decimal(14, 2)
+  notes           String?
+  squadId         String
+  squad           Squad         @relation(fields: [squadId], references: [id])
+
+  projects Project[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  /// IDENTIDAD. `(squadId, year, quarter)` es único parcial
+  /// `WHERE "deletedAt" IS NULL`, en SQL a mano. Acá queda el índice no único
+  /// que sostiene la búsqueda; borrar un roadmap ya no bloquea rehacerlo.
+  @@index([squadId, year, quarter])
+  @@index([status])
+  @@index([year, quarter])
+  @@index([squadId])
+}
+
+// ---------------------------------------------------------------------------
+// Unicidad y borrado lógico
+// ---------------------------------------------------------------------------
+//
+// La base no sabe nada del borrado lógico: para ella una fila marcada como
+// eliminada sigue siendo una fila y sigue ocupando su nombre. Eso produjo un
+// estado sin salida —"no lo veo, pero me dice que ya existe"—, así que cada
+// restricción de unicidad sobre un modelo con `deletedAt` pertenece a uno de
+// estos tres grupos, y el grupo decide cómo se declara.
+//
+//   IDENTIDAD (la escribe una persona: un nombre, un período)
+//     La restricción existe para evitar duplicados a la vista. Que valga sobre
+//     filas invisibles no protege nada. Se declara como **índice único parcial**
+//     `WHERE "deletedAt" IS NULL`, en SQL a mano, porque Prisma no sabe
+//     expresarlo. Por eso no vas a encontrar acá el `@@unique` correspondiente:
+//     está en la migración, y ese es el único lugar donde vive.
+//
+//   RECONCILIACIÓN (par origen + identificador externo)
+//     No está para evitar duplicados visibles sino para que una segunda corrida
+//     del importador encuentre lo que ya cargó. **No se toca**: se declara
+//     `@@unique` normal. Lo que cambia es quien la consulta, que pasa a mirar
+//     también lo eliminado y a restaurar en vez de duplicar.
+//
+//   CONFIGURACIÓN SIN DEPENDIENTES (un squad o una categoría que nadie usó)
+//     Marcar como eliminado algo de lo que nada depende no protege ninguna
+//     historia. Se borra de verdad cuando no hay dependientes.
+//
+// Si agregás un modelo con `deletedAt` y unicidad, elegí grupo antes de
+// declararla.
+
+model Category {
+  id       String    @id @default(cuid())
+  /// IDENTIDAD. Único parcial `WHERE "deletedAt" IS NULL`, en SQL a mano.
+  name     String
+  color    String?
+  projects Project[]
+
+  createdAt DateTime  @default(now())
+  deletedAt DateTime?
+}
+
+model Squad {
+  id     String   @id @default(cuid())
+  /// IDENTIDAD. Único parcial `WHERE "deletedAt" IS NULL`, en SQL a mano.
+  name   String
+  tribes String[] // una o varias tribus (texto; catálogo en src/config/squads.ts)
+
+  members  User[]    @relation("SquadMembers")
+  roadmaps Roadmap[]
+  tags     Tag[]
+  isActive Boolean   @default(true)
+
+  /// Cómo se mide la capacidad del squad. `HOURS` es lo de siempre; `ATTENTION`
+  /// es para quien trabaja con agentes en paralelo.
+  capacityModel CapacityModel @default(HOURS)
+  /// Tope de frentes en curso por persona en modo `ATTENTION`.
+  wipLimit      Int           @default(3)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([isActive])
+}
+
+model Project {
+  id        String  @id @default(cuid())
+  roadmapId String
+  roadmap   Roadmap @relation(fields: [roadmapId], references: [id], onDelete: Cascade)
+
+  name        String
+  /// IDENTIDAD. Único parcial `WHERE "deletedAt" IS NULL`, en SQL a mano.
+  ///
+  /// Clave corta del proyecto: es el prefijo del código de sus tareas —`PLAT`
+  /// da `PLAT-12`—. Se sugiere del nombre al crear el proyecto y se puede
+  /// corregir, pero las tareas ya creadas conservan el prefijo con el que
+  /// nacieron: el código se congela para que se pueda copiar.
+  key         String?
+  /// Última posición usada de la secuencia de códigos de este proyecto.
+  ///
+  /// Es un contador y no un `max()` sobre las tareas: se incrementa dentro de
+  /// la transacción del alta, que es lo que evita que dos altas simultáneas
+  /// reciban el mismo número.
+  taskSeq     Int     @default(0)
+  description String?
+
+  ownerId String?
+  owner   User?   @relation("ProjectOwner", fields: [ownerId], references: [id])
+
+  categoryId String?
+  category   Category? @relation(fields: [categoryId], references: [id])
+
+  /**
+   * De qué plantilla y de qué versión nació el proyecto. Nulo en los creados
+   * vacíos, que siguen siendo el caso normal para las tribus sin catálogo.
+   * Se conserva aunque después se edite el árbol o se retire la plantilla: es
+   * la línea base del **proceso**, al lado de la de fechas que ya tiene el
+   * Gantt. Sin esto, un proyecto que se apartó del proceso es indistinguible
+   * de uno que corrió una versión anterior.
+   */
+  templateId        String?
+  template          ProcessTemplate?        @relation("ProjectTemplate", fields: [templateId], references: [id])
+  templateVersionId String?
+  templateVersion   ProcessTemplateVersion? @relation("ProjectTemplateVersion", fields: [templateVersionId], references: [id])
+
+  /**
+   * Países a los que va el producto. Vacío significa que no se ramifica: las
+   * etapas por destino se crean sin ramas, con su duración general.
+   */
+  destinations String[]
+
+  /**
+   * Período de compromiso: cuándo el squad se compromete a trabajar el
+   * proyecto. Es un rótulo de planificación, independiente de las fechas del
+   * proyecto —que puede seguir hasta el RTS— y del roadmap que lo contiene;
+   * nada lo deriva ni lo valida contra ellos.
+   *
+   * Se guarda como rango con su tipo y no como año + trimestre porque Product
+   * anticipó que va a comprometer en intervalos más cortos: un intervalo nuevo
+   * es un valor más de `CommitPeriodKind`, sin migrar lo cargado. Los tres
+   * campos van juntos o ninguno (CHECK a mano en la migración).
+   */
+  commitKind  CommitPeriodKind?
+  commitStart DateTime?
+  commitEnd   DateTime?
+
+  status                ProjectStatus @default(NOT_STARTED)
+  priority              Priority      @default(MEDIUM)
+  progress              Int           @default(0)
+  progressManual        Boolean       @default(false)
+  /// Promedio de las tareas raíz, recalculado siempre. A diferencia de
+  /// `progress`, nunca lo pisa un valor manual: permite contrastar lo declarado
+  /// contra lo que dicen las tareas.
+  derivedProgress       Int           @default(0)
+  /// Rango real que ocupan las tareas del proyecto (min inicio / max fin).
+  derivedStart          DateTime?
+  derivedEnd            DateTime?
+  /// Totales de horas agregados desde las tareas raíz.
+  derivedEstimatedHours Decimal?      @db.Decimal(10, 2)
+  derivedSpentHours     Decimal?      @db.Decimal(10, 2)
+  /// Identidad en el sistema de origen cuando la fila la creó un importador.
+  /// El par (externalSource, externalId) es la clave de upsert del re-sync.
+  externalSource        String?
+  externalId            String?
+  externalUrl           String?
+
+  plannedStart DateTime?
+  plannedEnd   DateTime?
+  actualStart  DateTime?
+  actualEnd    DateTime?
+
+  // Contexto de negocio
+  objective       String?
+  problem         String? // problema que busca resolver
+  rationale       String? // por qué / para qué se realiza
+  approach        String? // cómo se realizará
+  businessImpact  String? // impacto esperado en el negocio
+  kpiName         String?
+  kpiTarget       String?
+  successCriteria String?
+  slaCommitment   String?
+
+  budgetPlanned       Decimal? @db.Decimal(14, 2)
+  budgetActual        Decimal? @db.Decimal(14, 2)
+  budgetNotApplicable Boolean  @default(false) // el proyecto no requiere presupuesto
+
+  members       ProjectMember[]
+  phases        Phase[]
+  tasks         Task[]
+  milestones    Milestone[]
+  risks         Risk[]
+  blockers      Blocker[]
+  kpis          Kpi[]
+  comments      Comment[]
+  attachments   Attachment[]
+  adHocRequests AdHocRequest[]
+  dependsOn     ProjectDependency[] @relation("ProjectDependsOn")
+  dependencyFor ProjectDependency[] @relation("ProjectDependencyFor")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  /// RECONCILIACIÓN. No se toca: el importador la usa para encontrar lo que ya
+  /// cargó. Vale también sobre lo eliminado, y por eso el importador restaura
+  /// en vez de crear un segundo registro.
+  @@unique([externalSource, externalId])
+  @@index([roadmapId])
+  @@index([status])
+  @@index([priority])
+  @@index([ownerId])
+}
+
+/// Quién trabaja en un proyecto. Registro, no permiso.
+///
+/// Tenía un `role` (LEAD/COLLABORATOR/VIEWER) que decidía qué podía hacer cada
+/// uno. Ya no: el permiso sale del rol global. Esto queda para asignar y para
+/// avisar, que es lo que de verdad se usaba.
+model ProjectMember {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User    @relation(fields: [userId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@unique([projectId, userId])
+  @@index([userId])
+}
+
+model Phase {
+  id          String  @id @default(cuid())
+  projectId   String
+  project     Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  order       Int     @default(0)
+  tasks       Task[]
+
+  /// Suma de las horas efectivas de las tareas raíz de la fase. Es el número
+  /// que ADO no da: el total agregado del trabajo que cuelga de la fase.
+  derivedEstimatedHours Decimal? @db.Decimal(10, 2)
+  derivedSpentHours     Decimal? @db.Decimal(10, 2)
+  /// Cuántas de esas tareas raíz tienen estimación cargada, sobre el total.
+  /// Sin esto el total de horas miente por omisión.
+  estimatedCount        Int      @default(0)
+  taskCount             Int      @default(0)
+
+  /// Identidad en el sistema de origen cuando la fila la creó un importador.
+  /// El par (externalSource, externalId) es la clave de upsert del re-sync.
+  externalSource String?
+  externalId     String?
+  externalUrl    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+
+  /// RECONCILIACIÓN. No se toca: el importador la usa para encontrar lo que ya
+  /// cargó. Vale también sobre lo eliminado, y por eso el importador restaura
+  /// en vez de crear un segundo registro.
+  @@unique([externalSource, externalId])
+  @@index([projectId])
+}
+
+model Task {
+  id        String  @id @default(cuid())
+  projectId String
+  project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  // Agrupación opcional en fases dentro del proyecto
+  phaseId String?
+  phase   Phase?  @relation(fields: [phaseId], references: [id], onDelete: SetNull)
+
+  // Subtareas ilimitadas (auto-relación)
+  parentId String?
+  parent   Task?   @relation("Subtasks", fields: [parentId], references: [id], onDelete: Cascade)
+  subtasks Task[]  @relation("Subtasks")
+
+  /// Período de planificación. `null` = backlog sin planificar.
+  ///
+  /// Se deriva de `dueDate` —el sprint cuyo rango la contiene— salvo que
+  /// `sprintPinned` diga que alguien lo eligió a mano. Es un solo campo, no un
+  /// par manual/derivado: así capacidad, backlog y tablero siguen leyendo
+  /// `sprintId` y no hay dos fuentes de verdad que puedan discrepar.
+  sprintId     String?
+  sprint       Sprint?        @relation(fields: [sprintId], references: [id], onDelete: SetNull)
+  /// Alguien fijó el sprint a mano: las fechas dejan de moverlo.
+  sprintPinned Boolean        @default(false)
+  /// Tipo de trabajo, que determina el factor de productividad aplicable.
+  workKind     WorkKind?
+  /// Atención humana que pide, para los squads en modo `ATTENTION`. Opcional y
+  /// sin valor por defecto: no se inventa.
+  size         AttentionSize?
+
+  title       String
+  description String?
+
+  status          TaskStatus @default(NOT_STARTED)
+  priority        Priority   @default(MEDIUM)
+  progress        Int        @default(0)
+  progressManual  Boolean    @default(false)
+  /// Promedio de las subtareas, recalculado siempre. `progress` puede estar
+  /// congelado por `progressManual`; esto nunca.
+  derivedProgress Int        @default(0)
+  /// Código con el que se nombra la tarea afuera de la pantalla: `CLAVE-N`, la
+  /// clave del proyecto más una secuencia dentro de él.
+  ///
+  /// Se asigna al crear y no se recalcula: mover la tarea de proyecto o
+  /// renombrar la clave no lo cambia. Es lo único que alguien puede copiar en un
+  /// chat o decir en voz alta —el id interno es un cuid y el título cambia—, y
+  /// un identificador que se reescribe solo no sirve para eso.
+  ///
+  /// No se escribe en `externalId`: esa columna es la clave con la que el
+  /// importador reconcilia lo que ya cargó.
+  code            String?    @unique
+  /// Identidad en el sistema de origen cuando la fila la creó un importador.
+  /// El par (externalSource, externalId) es la clave de upsert del re-sync.
+  externalSource  String?
+  externalId      String?
+  externalUrl     String?
+
+  startDate     DateTime?
+  dueDate       DateTime?
+  /// Fechas comprometidas, congeladas la primera vez que la tarea tuvo plan.
+  /// `startDate`/`dueDate` se mueven al replanificar; esto no. Es lo que
+  /// permite medir la deriva contra lo prometido.
+  baselineStart DateTime?
+  baselineEnd   DateTime?
+  /// Fechas reales de ejecución. Las escribe el dominio al cambiar de estado y
+  /// no se editan a mano: `actualStart` al pasar a EN PROGRESO —una sola vez, un
+  /// reinicio no borra cuándo arrancó de verdad— y `actualEnd` al COMPLETAR.
+  actualStart   DateTime?
+  actualEnd     DateTime?
+  completedAt   DateTime?
+
+  estimatedHours        Decimal? @db.Decimal(8, 2)
+  /// Horas efectivas de la tarea con su subárbol: mayor entre las horas
+  /// propias y la suma de las hijas. Ver `sumSubtree` en src/lib/business.ts.
+  derivedEstimatedHours Decimal? @db.Decimal(10, 2)
+  spentHours            Decimal? @db.Decimal(8, 2)
+  weeklyHours           Decimal? @db.Decimal(8, 2) // horas semanales estimadas de dedicación
+  acceptanceCriteria    String?
+
+  assignees     TaskAssignee[]
+  tags          TaskTag[]
+  comments      Comment[]
+  attachments   Attachment[]
+  blockers      Blocker[]
+  relationsFrom TaskRelation[] @relation("TaskRelationFrom")
+  relationsTo   TaskRelation[] @relation("TaskRelationTo")
+
+  /// El pedido del que nació, si vino del embudo de demanda. Es la contraparte
+  /// de `WishlistItem.convertedTask`, y la única atadura entre los dos mundos.
+  fromWishlist WishlistItem? @relation("TaskFromWishlist")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  /// RECONCILIACIÓN. No se toca: el importador la usa para encontrar lo que ya
+  /// cargó. Vale también sobre lo eliminado, y por eso el importador restaura
+  /// en vez de crear un segundo registro.
+  @@unique([externalSource, externalId])
+  @@index([projectId])
+  @@index([phaseId])
+  @@index([parentId])
+  @@index([sprintId])
+  @@index([status])
+  @@index([dueDate])
+}
+
+model TaskAssignee {
+  id      String  @id @default(cuid())
+  taskId  String
+  task    Task    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  userId  String
+  user    User    @relation(fields: [userId], references: [id])
+  isOwner Boolean @default(false) // true = responsable; false = colaborador
+
+  @@unique([taskId, userId])
+  @@index([userId])
+}
+
+/// Etiqueta del trabajo: un eje que no es la jerarquía.
+///
+/// Existe para lo que la jerarquía no puede decir —deuda técnica, seguridad, un
+/// incidente, una iniciativa que cruza proyectos— y es de alta por tipeo: quien
+/// tiene permiso de escritura crea una etiqueta al escribirla, como en Azure
+/// DevOps, en vez de pedirle una alta previa a alguien.
+///
+/// El catálogo es **por squad**, que es el recorte que ya rige para todo lo que
+/// se lee. Que la misma palabra sea dos filas en dos squads es el precio de esa
+/// decisión, y comparar entre squads no es algo que esta tabla prometa.
+model Tag {
+  id      String @id @default(cuid())
+  squadId String
+  squad   Squad  @relation(fields: [squadId], references: [id], onDelete: Cascade)
+
+  /// Cómo se escribió la primera vez. Es lo que se muestra.
+  name String
+  /// IDENTIDAD dentro del squad: minúsculas, sin acentos, espacios colapsados.
+  ///
+  /// Es lo que hace que `Deuda Técnica` y `deuda tecnica` sean una sola
+  /// etiqueta y no dos. Sin esta columna la normalización quedaría suelta en
+  /// cada punto de escritura; acá la garantiza el índice único.
+  slug String
+
+  /**
+   * Se llama `taskTags` y no `tasks` a propósito: son las filas del vínculo, no
+   * tareas. Y además `tasks` está en la lista de relaciones que la extensión de
+   * borrado lógico filtra por `deletedAt` —ver src/lib/prisma.ts—, con lo cual
+   * contar por acá fallaba: `TaskTag` no tiene esa columna.
+   */
+  taskTags TaskTag[]
+
+  createdAt DateTime @default(now())
+
+  @@unique([squadId, slug])
+  @@index([squadId])
+}
+
+/// Qué etiqueta tiene qué tarea.
+model TaskTag {
+  taskId String
+  task   Task   @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  tagId  String
+  tag    Tag    @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@id([taskId, tagId])
+  @@index([tagId])
+}
+
+model Milestone {
+  id          String          @id @default(cuid())
+  projectId   String
+  project     Project         @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name        String
+  description String?
+  targetDate  DateTime?
+  status      MilestoneStatus @default(PENDING)
+  ownerId     String?
+
+  deliverables Deliverable[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([projectId])
+  @@index([targetDate])
+}
+
+model Deliverable {
+  id          String     @id @default(cuid())
+  milestoneId String?
+  milestone   Milestone? @relation(fields: [milestoneId], references: [id], onDelete: SetNull)
+  name        String
+  description String?
+  evidenceUrl String?
+  isDone      Boolean    @default(false)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Risk {
+  id          String     @id @default(cuid())
+  projectId   String
+  project     Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  title       String
+  description String?
+  ownerId     String?
+  probability RiskFactor
+  impact      RiskFactor
+  level       RiskLevel // calculado = f(probability, impact)
+  mitigation  String?
+  targetDate  DateTime?
+  status      RiskStatus @default(OPEN)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([projectId])
+  @@index([level])
+  @@index([status])
+}
+
+model Blocker {
+  id                   String        @id @default(cuid())
+  projectId            String?
+  project              Project?      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskId               String?
+  task                 Task?         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  description          String
+  ownerId              String?
+  detectedAt           DateTime      @default(now())
+  expectedResolutionAt DateTime?
+  resolvedAt           DateTime?
+  status               BlockerStatus @default(OPEN)
+  impact               String?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([projectId])
+  @@index([taskId])
+  @@index([status])
+}
+
+model Kpi {
+  id           String    @id @default(cuid())
+  projectId    String
+  project      Project   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  name         String
+  currentValue Decimal?  @db.Decimal(14, 2)
+  targetValue  Decimal?  @db.Decimal(14, 2)
+  unit         String?
+  frequency    String?
+  ownerId      String?
+  semaphore    Semaphore @default(GREEN)
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([projectId])
+}
+
+model Comment {
+  id       String @id @default(cuid())
+  authorId String
+  author   User   @relation(fields: [authorId], references: [id])
+
+  projectId String?
+  project   Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskId    String?
+  task      Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  parentId String?
+  parent   Comment?  @relation("Replies", fields: [parentId], references: [id])
+  replies  Comment[] @relation("Replies")
+
+  /**
+   * Origen del comentario. `HUMAN` es la conversación; `AGENT` es la bitácora,
+   * que sólo escribe el servidor MCP, no se edita ni se borra y no notifica.
+   * Las dos viven en la misma tabla a propósito: comparten forma —autor, fecha,
+   * contenido— y con ella las menciones, el borrado lógico, los adjuntos y el
+   * renderizado. Lo que cambia entre una y otra son reglas, y las reglas van en
+   * el servicio.
+   */
+  kind        CommentKind  @default(HUMAN)
+  content     String
+  mentions    String[] // userIds mencionados
+  attachments Attachment[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([projectId])
+  /// El listado de una solapa es por tarea y en orden: el índice lleva las dos.
+  @@index([taskId, createdAt])
+  @@index([authorId])
+}
+
+model Attachment {
+  id           String   @id @default(cuid())
+  projectId    String?
+  project      Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  taskId       String?
+  task         Task?    @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  commentId    String?
+  comment      Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  fileName     String?
+  url          String
+  isLink       Boolean  @default(false)
+  uploadedById String?
+
+  createdAt DateTime @default(now())
+
+  @@index([projectId])
+  @@index([taskId])
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  recipient   User             @relation("NotifRecipient", fields: [recipientId], references: [id])
+  type        NotificationType
+  title       String
+  body        String?
+  entityType  String? // "Project" | "Task" | ...
+  entityId    String?
+  isRead      Boolean          @default(false)
+
+  createdAt DateTime @default(now())
+
+  @@index([recipientId, isRead])
+}
+
+// Auditoría: solo inserción (no se actualiza ni borra desde la app)
+model ActivityLog {
+  id         String         @id @default(cuid())
+  actorId    String?
+  actor      User?          @relation(fields: [actorId], references: [id])
+  action     ActivityAction
+  entityType String
+  entityId   String
+  field      String?
+  oldValue   String?
+  newValue   String?
+
+  /// Día en que el hecho realmente ocurrió, cuando se declaró al registrarlo.
+  /// Nulo significa que ocurrió cuando se registró, que es el caso normal.
+  /// Existe para que una carga tardía no se lea como un cambio de opinión.
+  occurredOn DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([actorId])
+  @@index([createdAt])
+}
+
+model ProjectDependency {
+  id          String         @id @default(cuid())
+  projectId   String // proyecto que depende
+  project     Project        @relation("ProjectDependsOn", fields: [projectId], references: [id], onDelete: Cascade)
+  dependsOnId String // proyecto del que depende
+  dependsOn   Project        @relation("ProjectDependencyFor", fields: [dependsOnId], references: [id], onDelete: Cascade)
+  type        DependencyType @default(FINISH_TO_START)
+
+  @@unique([projectId, dependsOnId])
+  @@index([dependsOnId])
+}
+
+/// Relación funcional entre dos tareas, separada de la jerarquía padre-hijo.
+/// `kind` dice qué significa el vínculo; `type` sólo aplica a PRECEDES y define
+/// la semántica de calendario (fin-a-inicio, inicio-a-inicio, ...).
+model TaskRelation {
+  id          String           @id @default(cuid())
+  taskId      String
+  task        Task             @relation("TaskRelationFrom", fields: [taskId], references: [id], onDelete: Cascade)
+  dependsOnId String
+  dependsOn   Task             @relation("TaskRelationTo", fields: [dependsOnId], references: [id], onDelete: Cascade)
+  kind        TaskRelationKind @default(PRECEDES)
+  type        DependencyType   @default(FINISH_TO_START)
+  /// Días hábiles de holgura (o solape, si es negativo) entre ambas.
+  lagDays     Int              @default(0)
+
+  @@unique([taskId, dependsOnId, kind])
+  @@index([dependsOnId])
+}
+
+enum TaskRelationKind {
+  RELATES // relacionada con (simétrica)
+  PRECEDES // precede a / bloquea el arranque
+  BLOCKS // bloquea el cierre
+  DUPLICATES // duplica
+  REQUIRES // requiere
+}
+
+/// Pedidos urgentes / trabajo no planificado que llega por fuera del roadmap y
+/// puede afectar o comprometer el avance de un proyecto. Sirve para dejar
+/// registro y explicarlo en los resúmenes ejecutivos.
+model AdHocRequest {
+  id             String      @id @default(cuid())
+  title          String
+  description    String?
+  requestedBy    String? // quién lo solicitó (persona o área)
+  projectId      String? // proyecto afectado / comprometido (opcional)
+  project        Project?    @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  ownerId        String? // responsable de ejecutarlo
+  priority       Priority    @default(HIGH)
+  status         AdHocStatus @default(PENDING)
+  impact         String? // cómo afecta o compromete al proyecto
+  estimatedHours Decimal?    @db.Decimal(8, 2)
+  requestedAt    DateTime    @default(now())
+  dueDate        DateTime?
+  resolvedAt     DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([projectId])
+  @@index([status])
+}
+
+enum AdHocStatus {
+  PENDING // Pendiente
+  IN_PROGRESS // En curso
+  DONE // Completado
+  CANCELLED // Cancelado
+}
+
+// ===========================================================
+// PLANIFICACIÓN DE CAPACIDAD
+// ===========================================================
+
+/// Período de planificación del squad. Se importa de las iteraciones de Azure
+/// DevOps, pero puede crearse a mano para squads que no usen ADO.
+///
+/// Sin soft-delete a propósito: es una entidad de calendario, no de negocio.
+/// Borrarla desasigna las tareas (`Task.sprintId → null`, vuelven al backlog)
+/// y elimina las capacidades cargadas, que sin su sprint no significan nada.
+/// Sprint del área, **compartido por todos los squads**.
+///
+/// No cuelga de un squad a propósito: la cadencia quincenal es del área, y
+/// tener 26 sprints por squad con las mismas fechas era redundante. Que dos
+/// squads compartan el Sprint 17 es lo que permite mirar un período y ver todo
+/// lo que pasa en él, en vez de comparar calendarios paralelos.
+model Sprint {
+  id        String   @id @default(cuid())
+  /// Nombre para mostrar, derivado de year+number: "Sprint 17 · 2026".
+  name      String
+  /// Año y número dentro del año. Azure DevOps numera de corrido desde el
+  /// inicio del proyecto ("Sprint 43"), que no ubica a nadie; acá se renumera
+  /// por año. Se guardan como columnas y no se parsean del nombre.
+  year      Int
+  number    Int
+  startDate DateTime
+  endDate   DateTime
+
+  externalSource String?
+  externalId     String?
+  externalUrl    String?
+
+  capacities SprintCapacity[]
+  tasks      Task[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([year, number])
+  @@unique([externalSource, externalId])
+  @@index([startDate])
+}
+
+/// Horas que una persona tiene disponibles en un sprint.
+///
+/// Es el denominador que faltaba: sumar las horas de las tareas da la
+/// *demanda*; sin esta tabla no hay con qué compararla y no se puede decir si
+/// el trabajo entra o no.
+model SprintCapacity {
+  id               String   @id @default(cuid())
+  sprintId         String
+  sprint           Sprint   @relation(fields: [sprintId], references: [id], onDelete: Cascade)
+  userId           String
+  user             User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  availableHours   Decimal  @db.Decimal(6, 2)
+  notes            String?
+  /// KTLO de la persona en el sprint, en horas. Lo declara ella o el EM: las
+  /// horas derivadas de las fechas reales no miden esto.
+  ktloPlannedHours Decimal? @db.Decimal(6, 2)
+  ktloActualHours  Decimal? @db.Decimal(6, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([sprintId, userId])
+  @@index([userId])
+}
+
+/// Factor de productividad por tipo de trabajo.
+///
+/// Las estimaciones que llegan de ADO son "clásicas" y no contemplan que el
+/// equipo desarrolla con Claude Max. El factor ajusta ese número:
+/// `sugerido = estimado × factor`. Editable desde Ajustes para poder
+/// recalibrarlo contra lo que efectivamente pasa.
+model EstimationFactor {
+  id       String   @id @default(cuid())
+  workKind WorkKind @unique
+  factor   Decimal  @db.Decimal(4, 2)
+  notes    String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Tipo de trabajo de una tarea. Se infiere de los tags `type:*` de Azure
+/// DevOps durante el import, y determina qué factor de productividad aplica.
+enum WorkKind {
+  BUILD // Construcción / código nuevo
+  INTEGRATION // Integración de datos
+  INFRA // Infraestructura / IaC
+  GOVERNANCE // Gobernanza / documentación
+  DISCOVERY // Análisis / spike
+  TECH_DEBT // Deuda técnica
+  KTLO // Mantener lo que funciona: soporte, incidentes, parches
+  OTHER // Sin clasificar
+}
+
+/// Cómo mide un squad su capacidad. Ver docs/capacidad.md.
+enum CapacityModel {
+  HOURS // Horas estimadas contra horas disponibles
+  ATTENTION // Atención humana: WIP, tamaño, KTLO y flujo
+}
+
+/// Atención humana que pide una tarea, no horas de ejecución.
+enum AttentionSize {
+  S // Menos de un día de foco
+  M // De uno a tres días
+  L // Más de tres días: hay que dividirla
+}
+
+// ---------------------------------------------------------------------------
+// Embudo de demanda
+// ---------------------------------------------------------------------------
+
+/// La ronda de carga de una tribu para un período.
+///
+/// Existe porque juntar demanda es un acto con principio y fin, y hasta ahora el
+/// fin era una convención: alguien avisaba por chat que ya no se cargaba más. Es
+/// **por tribu** y no global para que cada una junte y cierre a su ritmo, que es
+/// como ya trabajan.
+model WishlistRound {
+  id String @id @default(cuid())
+
+  /// IDENTIDAD. Único parcial `WHERE "deletedAt" IS NULL AND "closedAt" IS NULL`,
+  /// en SQL a mano: una tribu tiene a lo sumo una ronda sin cerrar, pero muchas
+  /// cerradas, que son la historia de su año.
+  tribe   String
+  year    Int
+  quarter Quarter
+  status  RoundStatus @default(CAPTURING)
+
+  /// El candado. Mientras esté en nulo se puede cargar y editar; con fecha, no.
+  /// Es la misma forma que `ProcessTemplate.retiredAt`: un campo que se escribe
+  /// una vez y cuya sola presencia cambia lo que se puede hacer, en vez de una
+  /// tabla de transiciones permitidas que sería la primera del repositorio.
+  closedAt   DateTime?
+  closedById String?
+  closedBy   User?     @relation("RoundClosedBy", fields: [closedById], references: [id])
+
+  items   WishlistItem[] // ver SOFT_DELETE_RELATIONS en src/lib/prisma.ts
+  reopens WishlistRoundReopen[]
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([tribe, year, quarter])
+  @@index([status])
+}
+
+/// Cada vez que se reabrió una ronda, y por qué.
+///
+/// Es tabla y no sólo un renglón de auditoría porque "cuántas veces y por qué se
+/// reabrió esta ronda" es una pregunta que el área va a hacer, y contestarla
+/// leyendo el registro de actividad sería reconstruirla cada vez.
+model WishlistRoundReopen {
+  id      String        @id @default(cuid())
+  roundId String
+  round   WishlistRound @relation(fields: [roundId], references: [id], onDelete: Cascade)
+
+  /// Obligatorio. Reabrir sin decir por qué es cerrar sin haber cerrado.
+  reason String
+
+  actorId String?
+  actor   User?   @relation("RoundReopenedBy", fields: [actorId], references: [id])
+
+  createdAt DateTime @default(now())
+
+  @@index([roundId])
+}
+
+/// Un pedido del negocio.
+///
+/// Los campos son los de la planilla con la que se cargó el Q3, incluidos los dos
+/// que el intento anterior no tenía: el área que pide —distinta de la tribu a la
+/// que se le pide— y la nota de curación.
+model WishlistItem {
+  id String @id @default(cuid())
+
+  /// Identificador visible, tipo `W-0042`. Lo asigna el sistema: en la hoja de
+  /// origen hay dos pares de filas que comparten el suyo, y en un caso son dos
+  /// pedidos distintos.
+  code String @unique
+
+  roundId String
+  round   WishlistRound @relation(fields: [roundId], references: [id])
+
+  title   String
+  problem String
+  /// Resultado de negocio esperado.
+  outcome String?
+
+  /// A qué OKR sirve, como referencia escrita (`FIN O2 KR3`). No hay catálogo de
+  /// Key Results: sólo 32 de las 129 filas reales nombran uno, y exigir un
+  /// catálogo cargado para poder pedir fue lo que dejó el embudo anterior sin
+  /// usar. Cuando el área quiera la pregunta "qué KR quedó sin demanda", el
+  /// catálogo vuelve como cambio propio.
+  okrRef  String?
+  /// KPI impactado, en texto. Va aparte del OKR porque la planilla los mezclaba
+  /// en una columna: a veces traía un KR y a veces "Uptime / Deuda Técnica".
+  kpiNote String?
+
+  /// Desde dónde piden, contra el catálogo de `src/config/areas.ts`.
+  requesterArea String
+  /// A qué tribu le piden, contra el catálogo de `src/config/squads.ts`.
+  tribe         String
+
+  requestedById String
+  requestedBy   User    @relation("WishlistRequestedBy", fields: [requestedById], references: [id])
+  ownerId       String?
+  owner         User?   @relation("WishlistOwner", fields: [ownerId], references: [id])
+
+  /// Los carga quien pide: así funciona el formulario con el que el área trabaja.
+  /// La curación los valida después.
+  impact   Impact?
+  urgency  Urgency?
+  /// Derivados de `impact` + `urgency`, mantenidos por el servicio. Se persisten
+  /// para poder ordenar y filtrar en la base, con el mismo criterio que
+  /// `Project.derivedProgress`.
+  score    Int?
+  priority DemandPriority?
+
+  /// Referencia de tamaño para priorizar. No es la estimación: ésa sale de la
+  /// sesión del equipo y se mide en horas.
+  tshirt Tshirt?
+
+  /// Puesto dentro de la ronda, que es lo que la planilla no podía dar: con
+  /// treinta y cinco pedidos empatados en P2, la prioridad no dice cuál va
+  /// primero. Nulo hasta que la ronda se prioriza.
+  rank Int?
+
+  /// Tribus de las que depende para poder hacerse.
+  dependsOnTribes String[]
+  /// Lo que no es ni tribu ni pedido: un proveedor externo, un sistema de
+  /// terceros. Queda como texto **separado** en vez de fingir que se resuelve
+  /// contra un catálogo.
+  dependencyNotes String?
+  /// Nota de curación: dudas, alcance, avisos.
+  techRef         String?
+
+  dependsOn  WishlistItemDependency[] @relation("ItemDependent")
+  dependents WishlistItemDependency[] @relation("ItemBlocker")
+
+  disposition   Disposition?
+  /// Obligatorio cuando `disposition` es DUPLICATE.
+  duplicateOfId String?
+  duplicateOf   WishlistItem?  @relation("WishlistDuplicate", fields: [duplicateOfId], references: [id])
+  duplicates    WishlistItem[] @relation("WishlistDuplicate")
+  /// Obligatorio cuando `disposition` es DISCARDED.
+  discardReason String?
+
+  /// El trabajo que nació de este pedido. Es la **única** relación de salida
+  /// hacia el trabajo planificado, y por eso el bloque entero se puede retirar
+  /// sin dejar referencias colgando.
+  convertedTaskId String?   @unique
+  convertedTask   Task?     @relation("TaskFromWishlist", fields: [convertedTaskId], references: [id])
+  convertedAt     DateTime?
+
+  jobs     EstimationJob[]
+  proposed ProposedTask[]
+  sessions EstimationSession[]
+
+  submittedAt DateTime  @default(now())
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+
+  @@index([roundId])
+  @@index([tribe])
+  @@index([priority])
+  @@index([rank])
+  @@index([disposition])
+}
+
+/// Un pedido que espera a otro.
+///
+/// La planilla ya usa esta dependencia a mano —tres pedidos de Plataforma
+/// esperan al mismo— y también ya la ensucia: hay uno que se declara dependiente
+/// de sí mismo. El servicio rechaza la auto-referencia y los ciclos.
+model WishlistItemDependency {
+  id     String       @id @default(cuid())
+  itemId String
+  item   WishlistItem @relation("ItemDependent", fields: [itemId], references: [id], onDelete: Cascade)
+
+  dependsOnId String
+  dependsOn   WishlistItem @relation("ItemBlocker", fields: [dependsOnId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+
+  @@unique([itemId, dependsOnId])
+  @@index([dependsOnId])
+}
+
+/// Una corrida del agente que propone el desglose de un pedido.
+model EstimationJob {
+  id     String       @id @default(cuid())
+  itemId String
+  item   WishlistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  status JobStatus @default(QUEUED)
+
+  startedAt   DateTime?
+  /// Latido del consumidor. Lo que quedó `RUNNING` sin latir es lo que se
+  /// reencola al arrancar, porque un despliegue cortó la corrida a la mitad.
+  heartbeatAt DateTime?
+  finishedAt  DateTime?
+  error       String?
+
+  model        String?
+  inputTokens  Int?
+  outputTokens Int?
+  /// Lo que costó esta corrida. Se guarda por corrida y no agregado para poder
+  /// mirar cuál se fue de escala.
+  costUsd      Decimal? @db.Decimal(10, 4)
+
+  /// Qué fuente aportó qué, y cuál no aportó nada. Que el agente declare lo que
+  /// no encontró es lo que evita que invente contexto.
+  sourcesUsed Json?
+
+  createdAt DateTime @default(now())
+
+  @@index([status])
+  @@index([itemId])
+}
+
+/// Una tarea o subtarea propuesta por el agente.
+model ProposedTask {
+  id     String       @id @default(cuid())
+  itemId String
+  item   WishlistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  /// Nulo en una tarea; apunta a la tarea propuesta cuando es subtarea.
+  parentId String?
+  parent   ProposedTask?  @relation("ProposedSubtasks", fields: [parentId], references: [id])
+  children ProposedTask[] @relation("ProposedSubtasks")
+
+  title       String
+  description String?
+  /// Por qué el agente cree que esta tarea hace falta.
+  rationale   String?
+  workKind    WorkKind?
+
+  /// Las horas que propuso el agente. **No se sirven al cliente** hasta que la
+  /// sesión se revela: una cifra de la máquina mostrada antes deja de ser una
+  /// propuesta y pasa a ser un ancla.
+  agentHours Decimal? @db.Decimal(7, 2)
+
+  /// Qué archivo, qué repositorio, qué transcripción sostienen la propuesta.
+  sourceRefs Json?
+
+  orderIndex Int @default(0)
+
+  estimate TaskEstimate?
+  votes    EstimationVote[]
+
+  createdAt DateTime @default(now())
+
+  @@index([itemId])
+  @@index([parentId])
+}
+
+/// La sesión donde el equipo valida y estima lo propuesto.
+model EstimationSession {
+  id     String       @id @default(cuid())
+  itemId String
+  item   WishlistItem @relation(fields: [itemId], references: [id], onDelete: Cascade)
+
+  method EstimationMethod @default(POKER)
+  status SessionStatus    @default(OPEN)
+
+  facilitatorId String?
+  facilitator   User?   @relation("SessionFacilitator", fields: [facilitatorId], references: [id])
+
+  revealedAt DateTime?
+  closedAt   DateTime?
+
+  votes EstimationVote[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([itemId])
+  @@index([status])
+}
+
+/// Lo que una persona estimó para una tarea propuesta, en horas.
+model EstimationVote {
+  id        String            @id @default(cuid())
+  sessionId String
+  session   EstimationSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  proposedTaskId String
+  proposedTask   ProposedTask @relation(fields: [proposedTaskId], references: [id], onDelete: Cascade)
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+
+  hours Decimal @db.Decimal(7, 2)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  /// Un voto por persona y por tarea: votar de nuevo corrige, no acumula.
+  @@unique([sessionId, proposedTaskId, userId])
+  @@index([sessionId])
+}
+
+/// El número que queda.
+model TaskEstimate {
+  id             String       @id @default(cuid())
+  proposedTaskId String       @unique
+  proposedTask   ProposedTask @relation(fields: [proposedTaskId], references: [id], onDelete: Cascade)
+
+  /// Lo que acordó el equipo. Es el que manda.
+  agreedHours Decimal  @db.Decimal(7, 2)
+  /// Copia congelada de lo que había propuesto el agente, para poder medir con
+  /// el tiempo dónde se equivoca sistemáticamente.
+  agentHours  Decimal? @db.Decimal(7, 2)
+  /// Obligatorio cuando la brecha entre ambas supera el umbral.
+  gapReason   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+/// Situación de una ronda. Sólo `CAPTURING` admite cargar y editar pedidos.
+enum RoundStatus {
+  CAPTURING // Carga abierta
+  PRIORITIZING // Cerrada la carga, ordenando
+  ESTIMATING // Ordenada, estimando
+  CLOSED // Terminada
+}
+
+/// Nivel de impacto de un pedido. Tres niveles, y no se reutiliza `Priority`
+/// —que tiene cuatro y la pone una persona sobre un proyecto— porque acá el
+/// resultado sale de una fórmula.
+enum Impact {
+  HIGH // Alto
+  MEDIUM // Medio
+  LOW // Bajo
+}
+
+/// Nivel de urgencia de un pedido.
+enum Urgency {
+  HIGH // Alta
+  MEDIUM // Media
+  LOW // Baja
+}
+
+/// Prioridad derivada del puntaje: P1 con 5 o 6, P2 con 3 o 4, P3 con 2.
+enum DemandPriority {
+  P1
+  P2
+  P3
+}
+
+/// Tamaño de referencia de un pedido. La glosa de cada talle vive en
+/// `src/config/demand.ts`, no pegada al valor.
+enum Tshirt {
+  S
+  M
+  L
+  XL
+  XXL
+}
+
+/// Decisión terminal sobre un pedido. La única situación del embudo que se
+/// guarda, porque es lo único que no se deduce de los datos.
+enum Disposition {
+  DUPLICATE // Duplicado
+  DISCARDED // Descartado
+}
+
+/// Situación de una corrida del agente.
+enum JobStatus {
+  QUEUED
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+/// Con qué método estima el equipo.
+enum EstimationMethod {
+  POKER // Todos a la vez, revelación simultánea
+  CONVENTIONAL // Alguien propone y el resto acuerda
+}
+
+/// Situación de una sesión de estimación.
+enum SessionStatus {
+  OPEN // Votando; nadie ve el voto ajeno
+  REVEALED // Votos y propuesta del agente a la vista
+  CLOSED // Estimación acordada y guardada
+}
+
+// ---------------------------------------------------------------------------
+// Credenciales del servidor MCP
+// ---------------------------------------------------------------------------
+
+/// Credencial para alcanzar el servidor MCP por red.
+///
+/// Es **por persona** y no compartida: toda la razón de ser del acceso remoto es
+/// que la auditoría diga quién hizo qué, y una credencial compartida
+/// reintroduciría el problema con otro nombre.
+///
+/// Del valor sólo se guarda el hash. El valor en claro se muestra una vez al
+/// generarlo y no queda en ninguna parte.
+///
+/// **No tiene borrado lógico a propósito.** Revocar es borrar la fila: una
+/// credencial revocada que siguiera existiendo ocuparía su hash y, sobre todo,
+/// una credencial "eliminada" que todavía valida sería lo peor posible. La
+/// auditoría del alta y de la revocación queda en `ActivityLog`, que es donde
+/// corresponde.
+model McpCredential {
+  id     String @id @default(cuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Para reconocerla en la lista: "laptop", "Claude Code del escritorio".
+  label     String
+  /// SHA-256 del valor. Único porque dos credenciales no pueden colisionar.
+  tokenHash String @unique
+  /// Últimos caracteres del valor, para identificarla sin poder usarla.
+  hint      String
+
+  /// Última vez que se usó, para poder detectar las que sobran.
+  lastUsedAt DateTime?
+
+  createdAt DateTime @default(now())
+
+  @@index([userId])
+}
+
+/**
+ * Conexión de una persona a Google Chat (capacidad `chat-source`).
+ * Guarda el permiso de Google y nada más: los mensajes se leen en el momento y
+ * no se persisten. Sin borrado lógico a propósito, como `McpCredential`:
+ * desconectar es borrar la fila, y una conexión "eliminada" que todavía leyera
+ * sería lo peor posible. La baja de la persona la borra un trigger de la base
+ * (ver la migración `chat_source`), porque la baja es un `update` y la cascada
+ * de la base no corre.
+ */
+model GoogleChatConnection {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Refresh token cifrado con KMS, en base64, con `{userId}` como contexto de
+  /// cifrado. Nunca se muestra.
+  encryptedRefreshToken String
+  /// Los scopes que Google concedió de verdad. Sólo los de lectura: otro set no
+  /// se guarda.
+  grantedScopes         String[]
+
+  connectedAt DateTime  @default(now())
+  lastUsedAt  DateTime?
+  /// Google dejó de aceptar el permiso. La conexión queda caída hasta que la
+  /// persona vuelva a conectar; mientras tanto no se lee nada.
+  revokedAt   DateTime?
+}
+
+/// Un espacio de Chat que la persona eligió para que Roadmap IT lo lea. Lo no elegido
+/// no se lee. Sobrevive a una conexión caída, para que reconectar no obligue a
+/// elegir de nuevo; desconectar a propósito la borra.
+model ChatSpaceSelection {
+  id          String @id @default(cuid())
+  userId      String
+  user        User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// `spaces/XXX`, el nombre que usa la API.
+  spaceName   String
+  displayName String
+  /// `SPACE` o `GROUP_CHAT`. Los mensajes directos no se ofrecen.
+  spaceType   String
+
+  createdAt DateTime @default(now())
+
+  @@unique([userId, spaceName])
+}
+
+/// Conexión de una persona a Gmail (capacidad `gmail-source`). Aparte de la de
+/// Chat a propósito: quien conecta una no concede la otra, y el permiso más
+/// sensible no se mezcla en el mismo token. Sólo lectura y borradores; Roadmap IT no
+/// tiene código para enviar.
+model GmailConnection {
+  id     String @id @default(cuid())
+  userId String @unique
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  /// Refresh token cifrado con KMS, en base64, con `{userId, source: "gmail"}`
+  /// como contexto: no se descifra copiado a otra persona ni a la fila de Chat.
+  encryptedRefreshToken String
+  /// Los scopes que Google concedió: exactamente lectura y borradores.
+  grantedScopes         String[]
+
+  connectedAt DateTime  @default(now())
+  lastUsedAt  DateTime?
+  /// Google dejó de aceptar el permiso. Nada se intenta hasta reconectar.
+  revokedAt   DateTime?
+}
+
+/// Granularidad del período de compromiso de un proyecto.
+enum CommitPeriodKind {
+  QUARTER // Trimestral
+}
+
+/// Granularidad del período que cubre un roadmap.
+enum PeriodType {
+  QUARTER // Trimestral
+  HALF // Semestral
+  YEAR // Anual
+}
+
+// ---------------------------------------------------------------------------
+// Plantillas de proceso
+//
+// El proceso de una tribu deja de vivir en una planilla. La plantilla describe
+// de qué fases y tareas se arma un proyecto; instanciarla produce una copia
+// propia del proyecto, que se edita sin tocar la definición.
+// ---------------------------------------------------------------------------
+
+/// Qué nivel del árbol describe un nodo de la plantilla. Se declara en vez de
+/// derivarse de `parentId` porque una fase y una tarea de primer nivel se
+/// distinguen por lo que son, no por dónde cuelgan.
+enum ProcessTemplateNodeKind {
+  PHASE
+  TASK
+  SUBTASK
+}
+
+/// Un proceso del catálogo de una tribu —NPI, ECN, REVAMP—. La plantilla es la
+/// identidad; lo que se instancia es una de sus versiones.
+model ProcessTemplate {
+  id String @id @default(cuid())
+
+  /**
+   * Nombre de la tribu, como en `Squad.tribes`. Las tribus no son una entidad
+   * de base: promoverlas arrastraría a `Squad`, a la resolución de visibilidad
+   * y a la migración de todos los squads. El riesgo del texto libre se acota en
+   * el alta, que sólo acepta valores del catálogo de `src/config/squads.ts`.
+   */
+  tribe String
+
+  /// IDENTIDAD dentro de la tribu. Único parcial `WHERE "deletedAt" IS NULL`,
+  /// en SQL a mano, como el resto.
+  name        String
+  description String?
+
+  /**
+   * Retirada del catálogo: deja de ofrecerse al crear proyectos, pero los que
+   * nacieron de ella conservan su árbol y su origen. Retirar no es borrar.
+   */
+  retiredAt DateTime?
+
+  versions ProcessTemplateVersion[]
+  projects Project[]                @relation("ProjectTemplate")
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  @@index([tribe])
+}
+
+/// Una versión publicada de una plantilla. Modificar una plantilla publica una
+/// versión nueva y deja la anterior intacta, porque hay proyectos que la
+/// referencian: sin eso, editar el proceso movería los proyectos en vuelo, que
+/// es exactamente la falla del Excel que este cambio cierra.
+model ProcessTemplateVersion {
+  id         String          @id @default(cuid())
+  templateId String
+  template   ProcessTemplate @relation(fields: [templateId], references: [id], onDelete: Cascade)
+
+  version Int
+
+  publishedAt   DateTime @default(now())
+  publishedById String?
+  publishedBy   User?    @relation("TemplateVersionPublisher", fields: [publishedById], references: [id])
+
+  nodes    ProcessTemplateNode[]
+  projects Project[]             @relation("ProjectTemplateVersion")
+
+  @@unique([templateId, version])
+  @@index([templateId])
+}
+
+/// Una fase, una tarea o una subtarea de la plantilla.
+model ProcessTemplateNode {
+  id        String                 @id @default(cuid())
+  versionId String
+  version   ProcessTemplateVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  kind     ProcessTemplateNodeKind
+  parentId String?
+  parent   ProcessTemplateNode?    @relation("TemplateNodeChildren", fields: [parentId], references: [id], onDelete: Cascade)
+  children ProcessTemplateNode[]   @relation("TemplateNodeChildren")
+
+  order       Int     @default(0)
+  name        String
+  description String?
+
+  /**
+   * Responsable como texto —"Procurement (CN)"—, no como persona. El proceso
+   * habla de áreas y Roadmap IT asigna por correo; mientras eso no se resuelva, la
+   * tarea instanciada nace sin asignar y esto queda como referencia.
+   */
+  owner String?
+
+  /**
+   * Días de **calendario corridos**, que es tiempo transcurrido y no esfuerzo.
+   * La plantilla NO escribe `estimatedHours`: una espera de un laboratorio dura
+   * 45 días sin consumir trabajo de nadie, y cargarla como esfuerzo saturaría
+   * el semáforo de capacidad con trabajo que nadie está haciendo.
+   */
+  durationDays Int?
+
+  /// Mismo formato que `Task.acceptanceCriteria`: es el criterio de avance del
+  /// proceso, que en el sistema es el criterio de aceptación de la tarea.
+  acceptanceCriteria String?
+
+  /**
+   * La etapa se abre en una rama por cada destino del proyecto donde aplique.
+   * La rama ocupa el único nivel de subtarea disponible, así que un nodo con
+   * esto en verdadero no puede declarar hijos: se valida al guardar.
+   */
+  perDestination Boolean                          @default(false)
+  destinations   ProcessTemplateNodeDestination[]
+
+  dependsOn     ProcessTemplateDependency[] @relation("TemplateNodeDependsOn")
+  dependencyFor ProcessTemplateDependency[] @relation("TemplateNodeDependencyFor")
+
+  @@index([versionId])
+  @@index([parentId])
+}
+
+/// Qué hace una etapa en un destino concreto. Su razón de ser es `applies`:
+/// el ensayo CB aplica a Argentina y no a México, y hoy esa diferencia se
+/// escribe a mano celda por celda como `N / A`.
+model ProcessTemplateNodeDestination {
+  id     String              @id @default(cuid())
+  nodeId String
+  node   ProcessTemplateNode @relation(fields: [nodeId], references: [id], onDelete: Cascade)
+
+  /// Código del destino, del catálogo curado en `src/config/destinations.ts`.
+  destination String
+
+  /// En falso la rama no se crea. Si ningún destino del proyecto aplica, la
+  /// tarea entera no se crea.
+  applies      Boolean @default(true)
+  durationDays Int?
+
+  @@unique([nodeId, destination])
+  @@index([nodeId])
+}
+
+/// Precedencia entre dos nodos de la misma plantilla. Al instanciar se traduce
+/// a dependencias entre las tareas creadas, rama contra rama del mismo destino
+/// cuando los dos extremos se ramifican.
+model ProcessTemplateDependency {
+  id          String              @id @default(cuid())
+  nodeId      String
+  node        ProcessTemplateNode @relation("TemplateNodeDependsOn", fields: [nodeId], references: [id], onDelete: Cascade)
+  dependsOnId String
+  dependsOn   ProcessTemplateNode @relation("TemplateNodeDependencyFor", fields: [dependsOnId], references: [id], onDelete: Cascade)
+  type        DependencyType      @default(FINISH_TO_START)
+
+  @@unique([nodeId, dependsOnId])
+  @@index([dependsOnId])
+}

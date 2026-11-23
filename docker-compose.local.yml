@@ -1,0 +1,17 @@
+# Uso: docker compose -f docker-compose.yml -f docker-compose.local.yml up
+# Buildea la imagen localmente, publica la app en :3000 y usa un volumen local
+# para Postgres (no /mnt/data). No levanta TLS real (Caddy queda igual pero no
+# se prueba el cert en local; se verifica la app en http://localhost:3000).
+services:
+  postgres:
+    volumes: !override
+      - pgdata_local:/var/lib/postgresql/data
+  app:
+    image: roadmap-it:local
+    build:
+      context: .
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata_local:

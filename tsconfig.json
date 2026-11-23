@@ -1,0 +1,49 @@
+{
+  "compilerOptions": {
+    "target": "ES2017",
+    "lib": ["dom", "dom.iterable", "esnext"],
+    "allowJs": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "noEmit": true,
+    "esModuleInterop": true,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "jsx": "react-jsx",
+    "incremental": true,
+    "plugins": [
+      {
+        "name": "next"
+      }
+    ],
+    "paths": {
+      "@/*": ["./src/*"],
+      /*
+        El servidor MCP vive fuera de `src/`. El alias existe para que la
+        pantalla que lo documenta pueda derivar la lista de tools del código en
+        vez de repetirla a mano, sin cadenas de `../../../..`.
+      */
+      "@mcp/*": ["./mcp/*"],
+      /*
+        `server-only` lo resuelve el bundler de Next, no npm, así que fuera de
+        Next no existe. El stub deja que tsc y tsx (el servidor MCP y los
+        scripts) carguen módulos de servidor. No afecta al build de Next, que
+        usa su propia resolución, ni relaja ninguna verificación: el error de
+        importar un módulo server desde el cliente lo tira el compilador de
+        Next, no este mapeo.
+      */
+      "server-only": ["./tests/stubs/server-only.js"]
+    }
+  },
+  "include": [
+    "next-env.d.ts",
+    "**/*.ts",
+    "**/*.tsx",
+    ".next/types/**/*.ts",
+    ".next/dev/types/**/*.ts",
+    "**/*.mts"
+  ],
+  "exclude": ["node_modules"]
+}
