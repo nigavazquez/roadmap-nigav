@@ -55,3 +55,8 @@ infra/terraform/terraform.tfvars
 
 # Workspace de los planes de superpowers (scratch, no versionar)
 .superpowers/
+
+# sdlc (gate)
+.claude/sdlc/lease.json
+.claude/sdlc/cache.json
+.claude/worktrees/
