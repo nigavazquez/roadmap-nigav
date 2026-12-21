@@ -176,7 +176,7 @@ describe("llamadas a Gmail (fetch simulado)", () => {
       return json({
         id: "m1",
         threadId: "t1",
-        internalDate: String(Date.UTC(2026, 9, 20)),
+        internalDate: String(Date.now() - 864e5),
         snippet: "hola",
         payload: {
           mimeType: "text/plain",
