@@ -8,6 +8,8 @@ SLA e impacto en el negocio.
 Preparada para múltiples roadmaps (trimestres, años y áreas). El primer roadmap
 precargado es **Q3 2026 – Infraestructura IT**.
 
+[Ver capturas del sistema](docs/capturas.md)
+
 ## Stack
 
 - **Next.js 16** (App Router, React 19) + **TypeScript**
